@@ -60,8 +60,8 @@ ul.tips{margin:6px 0 0;padding-left:18px;color:var(--mu);font-size:13px}
     <button class="b" id="btnCalib">重新校準</button>
     <button class="b" id="btnSearch">尋漏嗶聲：關</button>
   </div>
-  <label class="sl">靈敏度：<span id="sensV">6</span>／15（誤報多就調低，漏報就調高；11～15 是超高靈敏）
-    <input type="range" id="sens" min="1" max="15" value="6">
+  <label class="sl">靈敏度：<span id="sensV">6</span>／20（誤報多就調低，漏報就調高；11～15 超高靈敏，16～20 極限，誤報會很多）
+    <input type="range" id="sens" min="1" max="20" value="6">
   </label>
   <div class="row"><button class="b" id="btnPeak">最高分：0%（點一下歸零）</button></div>
 </div>
@@ -302,7 +302,7 @@ function audioLoop(){
 
   // 規則判斷
   const z=(hiss-mu)/sd;
-  const thr=Math.max(0.3,3.5-0.25*sens);
+  const thr=sens<=15?Math.max(0.3,3.5-0.25*sens):0.3-0.1*(sens-15);
   let h=clamp((z-thr)/8,0,1);
   h*=0.4+0.6*Math.min(1,flat/0.35);
 
@@ -333,7 +333,7 @@ function audioLoop(){
   score=score*0.8+raw*0.2;
   if(score>0.6) sustain++; else sustain=Math.max(0,sustain-2);
   let st='ok', label='正常';
-  if(sustain>=(sens>10?10:20)){ st='leak'; label='偵測到漏氣！'; }
+  if(sustain>=(sens>15?6:(sens>10?10:20))){ st='leak'; label='偵測到漏氣！'; }
   else if(score>0.3){ st='suspect'; label='疑似漏氣，靠近確認'; }
   setStatus(st,label,score,'高頻 +'+(hiss-mu).toFixed(1)+' dB','平坦度 '+flat.toFixed(2)+(p===null?'':'｜AI '+Math.round(p*100)+'%'));
   if(st==='leak') alertNow(score);
@@ -383,7 +383,7 @@ function camFrame(){
   const area=cw*ch, meanFrac=tot/(PW*PH);
   const shaking=meanFrac>0.22;
   shakeCnt=shaking?Math.min(10,shakeCnt+1):Math.max(0,shakeCnt-1);
-  const thrC=Math.max(0.04,0.22-0.015*sens);
+  const thrC=sens<=15?Math.max(0.04,0.22-0.015*sens):0.04-0.004*(sens-15);
   let maxH=0;
   for(let i=0;i<cell.length;i++){
     const adj=shaking?0:clamp(cell[i]/area-1.5*meanFrac-0.05,0,1);
