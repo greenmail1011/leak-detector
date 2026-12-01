@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>充氣場地・漏氣偵測器</title>
+<style>
+:root{--bg:#f4f7fb;--card:#ffffff;--line:#d9e1ec;--tx:#1d2733;--mu:#657386;--ok:#1f9d55;--warn:#d98200;--bad:#e5383b;--ac:#2f80ed}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 -apple-system,"PingFang TC","Noto Sans TC",sans-serif;padding:env(safe-area-inset-top) 14px 40px}
+h1{font-size:20px;margin:16px 0 2px}
+.sub{color:var(--mu);font-size:13px;margin-bottom:12px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tab{flex:1;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--mu);font-size:15px}
+.tab.on{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:700}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.status{text-align:center;transition:background .2s}
+.status.ok{border-color:var(--ok)}.status.suspect{border-color:var(--warn);background:#fff6e5}.status.leak{border-color:var(--bad);background:#ffecec}
+.big{font-size:26px;font-weight:800;margin:2px 0}
+.ok .big{color:var(--ok)}.suspect .big{color:var(--warn)}.leak .big{color:var(--bad)}
+.meter{height:14px;border-radius:7px;background:#e6ecf4;overflow:hidden;margin:8px 0}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),var(--warn),var(--bad));transition:width .08s}
+.kv{display:flex;justify-content:space-between;color:var(--mu);font-size:12px;gap:6px;flex-wrap:wrap}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button.b{flex:1;min-width:110px;padding:11px 8px;border-radius:10px;border:1px solid var(--line);background:#eef2f8;color:var(--tx);font-size:14px}
+button.b.pri{background:var(--ac);color:#fff;border-color:var(--ac);font-weight:700}
+button.b.on{background:#dcf5e6;border-color:var(--ok)}
+button.b.red{background:#ffe3e3;border-color:#f0a3a5;color:#a61e22}
+label.sl{display:block;margin-top:12px;font-size:13px;color:var(--mu)}
+input[type=range]{width:100%}
+canvas.spec{width:100%;height:120px;background:#eef2f8;border-radius:8px;display:block}
+.stage{position:relative;width:100%;aspect-ratio:4/3;background:#000;border-radius:10px;overflow:hidden}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.hide{display:none!important}
+h3{font-size:15px;margin:0 0 6px}
+.small{font-size:12px;color:var(--mu)}
+.warn{color:var(--warn)}
+#log{list-style:none;margin:6px 0 0;padding:0;max-height:180px;overflow:auto;font-size:13px}
+#log li{padding:5px 0;border-bottom:1px solid var(--line)}
+ul.tips{margin:6px 0 0;padding-left:18px;color:var(--mu);font-size:13px}
+</style>
+</head>
+<body>
+<h1>充氣場地・漏氣偵測器</h1>
+<div class="sub">手機本機運算，不上傳任何聲音或影像。</div>
+<div id="secwarn" class="card warn hide">⚠ 目前不是 HTTPS 網址，瀏覽器會封鎖麥克風和相機。請把這個檔案放到 HTTPS 網站再用手機開啟。</div>
+
+<div class="tabs">
+  <button class="tab on" id="tabA">🎧 聲音偵測</button>
+  <button class="tab" id="tabC">📷 肥皂水偵測</button>
+</div>
+
+<div class="card status ok" id="statusCard">
+  <div class="small" id="modeHint">按「開始」後會先校準 3 秒背景聲音</div>
+  <div class="big" id="stText">待機中</div>
+  <div class="meter"><i id="bar"></i></div>
+  <div class="kv"><span id="k1">分數 0%</span><span id="k2"></span><span id="k3"></span></div>
+  <div class="row">
+    <button class="b pri" id="btnStart">開始</button>
+    <button class="b" id="btnCalib">重新校準</button>
+    <button class="b" id="btnSearch">尋漏嗶聲：關</button>
+  </div>
+  <label class="sl">靈敏度：<span id="sensV">6</span>／10（誤報多就調低，漏報就調高）
+    <input type="range" id="sens" min="1" max="10" value="6">
+  </label>
+  <div class="row"><button class="b" id="btnPeak">最高分：0%（點一下歸零）</button></div>
+</div>
+
+<div id="paneA">
+  <div class="card">
+    <h3>即時頻譜（1.5k～16kHz）</h3>
+    <canvas class="spec" id="spec" width="600" height="240"></canvas>
+    <div class="small" style="margin-top:6px">漏氣聲的特徵：3k～12kHz 寬頻「嘶嘶」聲突然升高，並且持續不斷。</div>
+    <ul class="tips">
+      <li>在場地正常狀態（鼓風機照常運轉）下校準，再拿著手機慢慢靠近各接縫和氣嘴。</li>
+      <li>開「尋漏嗶聲」後，嗶聲越高越密，代表越靠近漏點。</li>
+      <li>手機麥克風離漏點 2～5 公分最準。</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h3>🧠 教這支手機認你的場地（選用）</h3>
+    <div class="small">錄「正常」和「漏氣」各至少 8 筆樣本後，會啟用本機 AI（k 近鄰分類），和規則判斷混合使用。漏氣樣本可以用氣嘴微開、或用手機播放白噪音來模擬。</div>
+    <div class="row">
+      <button class="b" id="recN">錄 3 秒：正常</button>
+      <button class="b red" id="recL">錄 3 秒：漏氣</button>
+    </div>
+    <div class="kv" style="margin-top:8px"><span id="cntN">正常樣本 0</span><span id="cntL">漏氣樣本 0</span><span id="mdl">AI：未啟用</span></div>
+    <div class="row"><button class="b" id="clrS">清除樣本</button></div>
+    <div class="small" id="recMsg" style="margin-top:6px"></div>
+  </div>
+</div>
+
+<div id="paneC" class="hide">
+  <div class="card">
+    <h3>肥皂水氣泡偵測</h3>
+    <div class="stage" id="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay" width="320" height="240"></canvas>
+    </div>
+    <ul class="tips">
+      <li>先把肥皂水噴在可疑處，手機<b>固定不動</b>（腳架、靠牆、夾住）。</li>
+      <li>持續冒泡或膨脹的位置會亮紅色格子。</li>
+      <li>畫面晃動或光線忽明忽暗時，會暫停判斷並提示。</li>
+    </ul>
+  </div>
+</div>
+
+<div class="card">
+  <h3>偵測紀錄</h3>
+  <ul id="log"></ul>
+</div>
+
+<div class="small">這是用聲音和影像特徵加上本機學習做的輔助工具，不能取代正式檢查。環境太吵、手機麥克風有降噪、或風聲都會影響結果。</div>
+
+<script>
+(function(){
+'use strict';
+const $=id=>document.getElementById(id);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+if(!window.isSecureContext) $('secwarn').classList.remove('hide');
+
+/* ---------- 共用狀態 ---------- */
+let mode='audio', running=false, sens=6, searchOn=false, peak=0, wl=null;
+let score=0, sustain=0, state='ok', lastLogAt=0;
+const logs=[];
+
+function setStatus(st,text,sc,k2,k3){
+  state=st;
+  const c=$('statusCard'); c.className='card status '+st;
+  $('stText').textContent=text;
+  $('bar').style.width=Math.round(sc*100)+'%';
+  $('k1').textContent='分數 '+Math.round(sc*100)+'%';
+  $('k2').textContent=k2||''; $('k3').textContent=k3||'';
+  if(sc>peak){peak=sc; $('btnPeak').textContent='最高分：'+Math.round(peak*100)+'%（點一下歸零）';}
+}
+function logEvent(msg){
+  const t=new Date().toLocaleTimeString('zh-TW',{hour12:false});
+  logs.unshift(t+'　'+msg); if(logs.length>40) logs.pop();
+  $('log').innerHTML=logs.map(s=>'<li>'+s+'</li>').join('');
+}
+function alertNow(sc){
+  const now=performance.now();
+  try{ if(navigator.vibrate) navigator.vibrate([200,100,200]); }catch(e){}
+  if(now-lastLogAt>5000){ lastLogAt=now; logEvent('🔴 疑似漏氣（分數 '+Math.round(sc*100)+'%，'+(mode==='audio'?'聲音':'相機')+'）'); }
+}
+$('sens').addEventListener('input',e=>{sens=+e.target.value; $('sensV').textContent=sens;});
+$('btnPeak').addEventListener('click',()=>{peak=0; $('btnPeak').textContent='最高分：0%（點一下歸零）';});
+$('btnSearch').addEventListener('click',()=>{
+  searchOn=!searchOn; $('btnSearch').classList.toggle('on',searchOn);
+  $('btnSearch').textContent='尋漏嗶聲：'+(searchOn?'開':'關');
+  if(searchOn && actx && actx.state==='suspended') actx.resume();
+});
+async function keepAwake(){ try{ if(navigator.wakeLock) wl=await navigator.wakeLock.request('screen'); }catch(e){} }
+function releaseAwake(){ try{ if(wl){wl.release(); wl=null;} }catch(e){} }
+
+/* ---------- 分頁 ---------- */
+function setMode(m){
+  if(running) stopAll();
+  mode=m;
+  $('tabA').classList.toggle('on',m==='audio'); $('tabC').classList.toggle('on',m==='camera');
+  $('paneA').classList.toggle('hide',m!=='audio'); $('paneC').classList.toggle('hide',m!=='camera');
+  $('btnCalib').classList.toggle('hide',m!=='audio');
+  $('modeHint').textContent=m==='audio'?'按「開始」後會先校準 3 秒背景聲音':'按「開始」後打開後鏡頭，把手機固定好';
+  setStatus('ok','待機中',0,'','');
+}
+$('tabA').addEventListener('click',()=>setMode('audio'));
+$('tabC').addEventListener('click',()=>setMode('camera'));
+$('btnStart').addEventListener('click',()=>{ running?stopAll():startAll(); });
+$('btnCalib').addEventListener('click',()=>{ if(running&&mode==='audio') startCalib(); });
+
+async function startAll(){
+  try{
+    if(mode==='audio') await startAudio(); else await startCamera();
+    running=true; $('btnStart').textContent='停止'; $('btnStart').classList.remove('pri'); $('btnStart').classList.add('red');
+    keepAwake();
+  }catch(err){
+    setStatus('ok','無法啟動',0,'','');
+    logEvent('⚠ 啟動失敗：'+(err&&err.message?err.message:err)+'（請確認 HTTPS 與權限）');
+  }
+}
+function stopAll(){
+  running=false; audioOn=false; camOn=false;
+  if(camTimer){clearInterval(camTimer);camTimer=null;}
+  if(stream){stream.getTracks().forEach(t=>t.stop()); stream=null;}
+  if(actx){try{actx.close();}catch(e){} actx=null;}
+  $('video').srcObject=null;
+  releaseAwake();
+  $('btnStart').textContent='開始'; $('btnStart').classList.add('pri'); $('btnStart').classList.remove('red');
+  setStatus('ok','待機中',0,'','');
+}
+
+/* ---------- 聲音偵測 ---------- */
+const NB=24, FMIN=1500;
+let actx=null, analyser=null, stream=null, freqData=null, audioOn=false;
+let bandIdx=[], bands=new Float32Array(NB), hissLo=0, hissHi=0;
+let calibEnd=0, calibBuf=[], mu=null, sd=2, nextBeep=0;
+let samples=[], rec=null;
+try{ samples=JSON.parse(localStorage.getItem('leak_samples')||'[]'); }catch(e){ samples=[]; }
+
+function makeBands(){
+  const nyq=actx.sampleRate/2, binHz=nyq/analyser.frequencyBinCount;
+  const fmax=Math.min(16000,nyq*0.98);
+  bandIdx=[];
+  for(let i=0;i<NB;i++){
+    const f0=FMIN*Math.pow(fmax/FMIN,i/NB), f1=FMIN*Math.pow(fmax/FMIN,(i+1)/NB);
+    const a=Math.floor(f0/binHz), b=Math.max(a+1,Math.ceil(f1/binHz));
+    bandIdx.push({a:a,b:b,f:Math.sqrt(f0*f1)});
+  }
+  hissLo=Math.floor(3000/binHz);
+  hissHi=Math.min(analyser.frequencyBinCount-1,Math.floor(12000/binHz));
+}
+async function startAudio(){
+  stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  actx=new (window.AudioContext||window.webkitAudioContext)();
+  if(actx.state==='suspended') await actx.resume();
+  const src=actx.createMediaStreamSource(stream);
+  analyser=actx.createAnalyser(); analyser.fftSize=2048; analyser.smoothingTimeConstant=0.5;
+  src.connect(analyser);
+  freqData=new Float32Array(analyser.frequencyBinCount);
+  makeBands(); mu=null; score=0; sustain=0;
+  startCalib(); audioOn=true; requestAnimationFrame(audioLoop);
+  updateCounts();
+}
+function startCalib(){ calibBuf=[]; calibEnd=performance.now()+3000; }
+
+function dist(a,b){ let s=0; for(let i=0;i<a.length;i++){const d=a[i]-b[i]; s+=d*d;} return Math.sqrt(s); }
+function counts(){ let n=0,l=0; for(const s of samples){ if(s.y) l++; else n++; } return {n:n,l:l}; }
+function updateCounts(){
+  const c=counts();
+  $('cntN').textContent='正常樣本 '+c.n; $('cntL').textContent='漏氣樣本 '+c.l;
+  $('mdl').textContent='AI：'+((c.n>=8&&c.l>=8)?'已啟用':'未啟用');
+}
+function knn(x){
+  const c=counts(); if(c.n<8||c.l<8) return null;
+  const arr=samples.map(s=>({d:dist(s.x,x),y:s.y})).sort((p,q)=>p.d-q.d).slice(0,7);
+  let w=0,w1=0; for(const n of arr){ const wi=1/(n.d+1); w+=wi; if(n.y) w1+=wi; }
+  return w1/w;
+}
+function saveSamples(){ try{ localStorage.setItem('leak_samples',JSON.stringify(samples)); }catch(e){} }
+function startRec(y){
+  if(!running||mode!=='audio'||calibEnd){ $('recMsg').textContent='請先按「開始」，並等校準完成。'; return; }
+  rec={y:y,until:performance.now()+3000,buf:[]};
+  $('recMsg').textContent='錄製中…請維持 3 秒（'+(y?'漏氣':'正常')+'）';
+}
+$('recN').addEventListener('click',()=>startRec(0));
+$('recL').addEventListener('click',()=>startRec(1));
+$('clrS').addEventListener('click',()=>{ samples=[]; saveSamples(); updateCounts(); $('recMsg').textContent='已清除樣本。'; });
+
+function beep(freq){
+  if(!actx) return;
+  const o=actx.createOscillator(), g=actx.createGain(), t=actx.currentTime;
+  o.type='sine'; o.frequency.value=freq;
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(0.12,t+0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+0.09);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t+0.12);
+}
+
+function drawSpec(){
+  const cv=$('spec'), c=cv.getContext('2d'), W=cv.width, H=cv.height;
+  c.clearRect(0,0,W,H);
+  const bw=W/NB;
+  for(let i=0;i<NB;i++){
+    const v=clamp((bands[i]+110)/80,0,1), h=v*(H-4);
+    const hissBand=bandIdx[i].f>=3000&&bandIdx[i].f<=12000;
+    c.fillStyle=hissBand?'#2f80ed':'#b8c2cf';
+    c.fillRect(i*bw+2,H-h,bw-4,h);
+  }
+  if(mu!==null){ // 基準線
+    const v=clamp((mu+110)/80,0,1), y=H-v*(H-4);
+    c.strokeStyle='#d98200'; c.setLineDash([6,4]); c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke(); c.setLineDash([]);
+  }
+}
+
+function audioLoop(){
+  if(!audioOn) return;
+  analyser.getFloatFrequencyData(freqData);
+  const now=performance.now();
+  for(let i=0;i<NB;i++){
+    let s=0; const a=bandIdx[i].a, b=bandIdx[i].b;
+    for(let k=a;k<b;k++) s+=Math.max(-140,freqData[k]);
+    bands[i]=s/(b-a);
+  }
+  let sdb=0, sp=0, n=0;
+  for(let k=hissLo;k<=hissHi;k++){ const v=Math.max(-140,freqData[k]); sdb+=v; sp+=Math.pow(10,v/10); n++; }
+  const hiss=sdb/n;
+  const flat=Math.pow(10,(sdb/n-10*Math.log10(sp/n))/10);
+  drawSpec();
+
+  if(calibEnd){
+    calibBuf.push(hiss);
+    const left=Math.max(0,Math.ceil((calibEnd-now)/1000));
+    setStatus('ok','校準中… '+left,0,'請保持現場原本的聲音','');
+    if(now>=calibEnd){
+      let m=0; for(const v of calibBuf) m+=v; m/=calibBuf.length;
+      let q=0; for(const v of calibBuf) q+=(v-m)*(v-m);
+      mu=m; sd=Math.max(1.5,Math.sqrt(q/calibBuf.length));
+      calibEnd=0; logEvent('✅ 背景校準完成（基準 '+m.toFixed(1)+' dB）');
+    }
+    requestAnimationFrame(audioLoop); return;
+  }
+
+  // 規則判斷
+  const z=(hiss-mu)/sd;
+  const thr=3.5-0.25*sens;
+  let h=clamp((z-thr)/8,0,1);
+  h*=0.4+0.6*Math.min(1,flat/0.35);
+
+  // 特徵與 AI
+  const mean=bands.reduce((p,q)=>p+q,0)/NB;
+  const x=new Array(NB+1);
+  for(let i=0;i<NB;i++) x[i]=bands[i]-mean;
+  x[NB]=clamp(hiss-mu,-20,40);
+  const p=knn(x);
+  let raw=(p===null)?h:(0.6*p+0.4*h);
+
+  // 錄樣本
+  if(rec){
+    rec.buf.push(x);
+    if(now>=rec.until){
+      for(const f of rec.buf) samples.push({x:f.map(v=>Math.round(v*10)/10),y:rec.y});
+      // 每類最多 150 筆，舊的先丟
+      for(const cls of [0,1]){
+        let idx=[]; samples.forEach((s,i)=>{ if(s.y===cls) idx.push(i); });
+        if(idx.length>150){ const drop=new Set(idx.slice(0,idx.length-150)); samples=samples.filter((s,i)=>!drop.has(i)); }
+      }
+      saveSamples(); updateCounts();
+      $('recMsg').textContent='已加入 '+rec.buf.length+' 筆'+(rec.y?'漏氣':'正常')+'樣本。';
+      rec=null;
+    }
+  }
+
+  score=score*0.8+raw*0.2;
+  if(score>0.6) sustain++; else sustain=Math.max(0,sustain-2);
+  let st='ok', label='正常';
+  if(sustain>=20){ st='leak'; label='偵測到漏氣！'; }
+  else if(score>0.3){ st='suspect'; label='疑似漏氣，靠近確認'; }
+  setStatus(st,label,score,'高頻 +'+(hiss-mu).toFixed(1)+' dB','平坦度 '+flat.toFixed(2)+(p===null?'':'｜AI '+Math.round(p*100)+'%'));
+  if(st==='leak') alertNow(score);
+
+  if(searchOn && score>0.12 && now>=nextBeep){
+    beep(300+900*score); nextBeep=now+(700-600*score);
+  }
+  requestAnimationFrame(audioLoop);
+}
+
+/* ---------- 相機：肥皂水氣泡偵測 ---------- */
+const PW=96, PH=72, GX=16, GY=12;
+let camOn=false, camTimer=null, prev=null, cdet=0, shakeCnt=0;
+const heat=new Float32Array(GX*GY);
+const proc=document.createElement('canvas'); proc.width=PW; proc.height=PH;
+const pctx=proc.getContext('2d',{willReadFrequently:true});
+
+async function startCamera(){
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:640},height:{ideal:480}},audio:false});
+  const v=$('video'); v.srcObject=stream; await v.play();
+  const vw=v.videoWidth||640, vh=v.videoHeight||480;
+  $('stage').style.aspectRatio=vw+' / '+vh;
+  prev=null; heat.fill(0); cdet=0; score=0; sustain=0; shakeCnt=0;
+  camOn=true; camTimer=setInterval(camFrame,66);
+}
+function camFrame(){
+  if(!camOn) return;
+  const v=$('video'); if(v.readyState<2) return;
+  pctx.drawImage(v,0,0,PW,PH);
+  const d=pctx.getImageData(0,0,PW,PH).data;
+  const cur=new Uint8Array(PW*PH);
+  for(let i=0,j=0;i<cur.length;i++,j+=4) cur[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;
+  if(!prev){ prev=cur; return; }
+  const cw=PW/GX, ch=PH/GY, cell=new Float32Array(GX*GY);
+  let tot=0;
+  for(let y=0;y<PH;y++){
+    const cy=Math.floor(y/ch);
+    for(let x=0;x<PW;x++){
+      const i=y*PW+x, df=Math.abs(cur[i]-prev[i]);
+      if(df>16){
+        let w=1; if(cur[i]>225||prev[i]>225) w=2; // 亮點閃爍（氣泡反光）加權
+        cell[cy*GX+Math.floor(x/cw)]+=w; tot+=w;
+      }
+    }
+  }
+  prev=cur;
+  const area=cw*ch, meanFrac=tot/(PW*PH);
+  const shaking=meanFrac>0.22;
+  shakeCnt=shaking?Math.min(10,shakeCnt+1):Math.max(0,shakeCnt-1);
+  const thrC=0.22-0.015*sens;
+  let maxH=0;
+  for(let i=0;i<cell.length;i++){
+    const adj=shaking?0:clamp(cell[i]/area-1.5*meanFrac-0.05,0,1);
+    heat[i]=heat[i]*0.85+adj*0.15;
+    if(heat[i]>maxH) maxH=heat[i];
+  }
+  // 疊圖
+  const oc=$('overlay'), c=oc.getContext('2d'), W=oc.width, H=oc.height, cwp=W/GX, chp=H/GY;
+  c.clearRect(0,0,W,H);
+  for(let gy=0;gy<GY;gy++) for(let gx=0;gx<GX;gx++){
+    const hv=heat[gy*GX+gx];
+    if(hv>thrC*0.5){
+      const a=clamp(hv/(thrC*2),0.15,0.7);
+      c.fillStyle='rgba(255,60,60,'+a.toFixed(2)+')';
+      c.fillRect(gx*cwp,gy*chp,cwp,chp);
+    }
+  }
+  const raw=clamp(maxH/(thrC*2),0,1);
+  score=score*0.7+raw*0.3;
+  if(maxH>thrC) cdet++; else cdet=Math.max(0,cdet-1);
+  let st='ok', label='沒看到持續冒泡';
+  if(shakeCnt>=5){ st='suspect'; label='畫面晃動，請固定手機'; }
+  else if(cdet>=8){ st='leak'; label='看到持續冒泡 → 漏點！'; }
+  else if(maxH>thrC*0.6){ st='suspect'; label='有動靜，繼續觀察'; }
+  setStatus(st,label,score,'最強格 '+Math.round(maxH*100)+'%','門檻 '+Math.round(thrC*100)+'%');
+  if(st==='leak') alertNow(score);
+}
+
+setMode('audio'); updateCounts();
+})();
+</script>
+</body>
+</html>
